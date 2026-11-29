@@ -10,7 +10,7 @@
   const st = document.createElement('style');
   st.textContent = `
 .lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:10px}
-.lib-cell{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;padding:12px 6px 10px;border-radius:16px;min-width:0;background:linear-gradient(180deg,rgba(30,41,59,.55),rgba(2,6,23,.55));border:1px solid #1e293b;transition:transform .15s}
+.lib-cell{position:relative;align-self:stretch;display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;padding:12px 6px 10px;border-radius:16px;min-width:0;background:linear-gradient(180deg,rgba(30,41,59,.55),rgba(2,6,23,.55));border:1px solid #1e293b;transition:transform .15s}
 .lib-cell:active{transform:scale(.97)}
 .lib-cell.me{border-color:var(--a5,#3b82f6);box-shadow:0 0 0 1px var(--a5,#3b82f6) inset}
 .lib-cell.lib-on{border-color:rgba(127,181,163,.28)}
@@ -18,9 +18,9 @@
 .lib-cell svg{width:54px;height:54px}
 .lib-on{color:#7fb5a3}.lib-off{color:#64748b}.lib-duel{color:#fb7185}
 .lib-name{font-size:12px;font-weight:600;line-height:1.2;max-width:100%;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:4px}
-.lib-time{font:600 13px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.02em}
-.lib-sub{font-size:10px;color:#94a3b8;max-width:100%;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
-.lib-pill{margin-top:3px;font-size:9px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;padding:1px 7px;border-radius:9999px;background:currentColor}
+.lib-time{margin-bottom:6px;font:600 13px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.02em}
+.lib-sub{margin-bottom:2px;font-size:10px;color:#94a3b8;max-width:100%;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.lib-pill{margin-top:auto;font-size:9px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;padding:1px 7px;border-radius:9999px;background:currentColor}
 .lib-pill>span{color:#020617}
 .lib-hot.lib-duel svg{animation:libglow 1.6s ease-in-out infinite alternate}
 @keyframes libglow{from{filter:drop-shadow(0 0 2px currentColor)}to{filter:drop-shadow(0 0 9px currentColor)}}
@@ -48,13 +48,19 @@
 
   // ---------- desk icon ----------
   function deskSVG(on, tier) {
-    const stars = (tier >= 1 ? '<path d="M48 9v7M44.5 12.5h7"/>' : '') +
-      (tier >= 2 ? '<path d="M16 13v7M12.5 16.5h7"/><circle cx="32" cy="24" r="14" stroke-opacity=".25"/>' : '');
-    const desk = '<path d="M8 46h48M13 46v11M51 46v11"/>';
+    const F = (o) => ' fill="currentColor" fill-opacity="' + o + '"';
+    const stars = (tier >= 1 ? '<path d="M54 8v7M50.5 11.5h7"/>' : '') +
+      (tier >= 2 ? '<path d="M10 14v7M6.5 17.5h7"/><circle cx="26" cy="26" r="16" stroke-opacity=".28" stroke-dasharray="2 4"/>' : '') +
+      (tier >= 3 ? '<path d="M26 2.5v4M24 4.5h4"/><path d="M19 17l2-5 3 3 2-5 2 5 3-3 2 5z"' + F('.35') + '/>' : '');
+    const desk = '<path d="M5 49h54"/><path d="M11 49v9M53 49v9"/>';
     const body = on
-      ? '<circle cx="32" cy="22" r="6"/><path d="M20 40c0-7 5-11 12-11s12 4 12 11"/><path d="M23 45v-5l9 3 9-3v5M32 43v3"/>'
-      : '<rect x="34" y="38" width="14" height="8" rx="1.5"/><path d="M37 38v8"/><path d="M13 36h9v5a4.5 4.5 0 0 1-9 0zM22 37.5h1.5a2 2 0 0 1 0 4H22M16 32c-1.2-1.6 1.2-2.6 0-4.2"/><path d="M44 16h6l-6 7h6"/>';
-    return '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">' + stars + desk + body + '</svg>';
+      ? '<path d="M13 47c0-9 5-14 13-14s13 5 13 14z"' + F('.14') + '/>' +
+        '<circle cx="26" cy="25" r="6.5"' + F('.22') + '/>' +
+        '<path d="M15 49c3.5-2.4 7-2.4 11 0 4-2.4 7.5-2.4 11 0v-6c-3.500-2.400-7-2.400-11 0-4-2.400-7.500-2.400-11 0z"' + F('.2') + '/>' +
+        '<path d="M52 49V37l-7-9"/><path d="M41 28.500l8-6 5 6.500-8 5z"' + F('.3') + '/><path d="M46 49h12"/>' +
+        '<path d="M44 35l-3 6M49 36l-1 7" stroke-opacity=".35" stroke-width="1.6"/>'
+      : '<rect x="30" y="41" width="18" height="8" rx="1.5"' + F('.12') + '/><path d="M39 41v8"/><path d="M13 38h9v5a4.500 4.500 0 0 1-9 0zM22 39.500h1.500a2 2 0 0 1 0 4H22M16 34c-1.200-1.600 1.200-2.600 0-4.200"/><path d="M50 18h6l-6 7h6"/>';
+    return '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + stars + desk + body + '</svg>';
   }
 
   // ---------- sync: studying members stay visible while the app is closed ----------
@@ -98,6 +104,10 @@
       return (m.live_seconds || 0) + (m.is_studying ? (age > 20 ? Math.min(age, STUDY_STALE / 1000) : el) : 0);
     };
     const ds = duelIds();
+    if (user) roomRows.forEach(m => { if (m.user_id === user.id) {
+      m.username = $('anon').checked ? 'Anonymous Member' : user.email.split('@')[0];
+      m.current_subject = packSubject();
+    } });
     const rowH = m => {
       const { sub, cls } = unpackSubject(m.current_subject);
       return `<div class="row"><div><i class="fa-solid fa-user-graduate text-blue-400 mr-1"></i> <b>${esc(m.username)}</b>${m.user_id === user.id ? ' (You)' : ''}${duBadge(m.user_id)}${sub ? `<span class="block text-[10px] text-slate-400">${esc(sub)}</span>` : ''}</div>
@@ -106,8 +116,8 @@
     };
     const libH = m => {
       const { sub } = unpackSubject(m.current_subject), s = secs(m), me = m.user_id === user.id, on = !!m.is_studying, di = duelInfo(m.user_id);
-      const tier = !on ? 0 : s >= 10800 ? 2 : s >= 3600 ? 1 : 0, duel = ds.has(m.user_id);
-      return `<div class="lib-cell ${on ? (duel ? 'lib-duel' : 'lib-on') : 'lib-off'} ${tier === 2 ? 'lib-hot' : ''} ${me ? 'me' : ''}">${deskSVG(on, tier)}
+      const tier = !on ? 0 : s >= 36000 ? 3 : s >= 21600 ? 2 : s >= 10800 ? 1 : 0, duel = ds.has(m.user_id);
+      return `<div class="lib-cell ${on ? (duel ? 'lib-duel' : 'lib-on') : 'lib-off'} ${tier >= 2 ? 'lib-hot' : ''} ${me ? 'me' : ''}">${deskSVG(on, tier)}
         <span class="lib-name ${on ? 'text-slate-100' : 'text-slate-400'}">${di ? (di.lead ? '🎖️' : '') + '⚔️ ' : ''}${esc(m.username)}${me ? ' (You)' : ''}</span>
         <span class="lib-time ${on ? 'text-slate-100' : 'text-slate-500'}">${hms(s)}</span>
         ${sub ? `<span class="lib-sub">${esc(sub)}</span>` : ''}
@@ -136,4 +146,12 @@
   };
 
   roomViewUI();
+  ['anon', 'anonSub', 'anonCls'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('change', () => {
+      try { localStorage.setItem('ev_room_anon', $('anon').checked ? '1' : '0'); localStorage.setItem('ev_room_anon_sub', $('anonSub').checked ? '1' : '0'); localStorage.setItem('ev_room_anon_cls', $('anonCls').checked ? '1' : '0'); } catch (e) {}
+      renderRoom();
+      if (user && (inRoom || running || base > 0)) { inRoom = true; window.syncRoom(); }
+    });
+  });
 })();
