@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>EDUVEX - Live Study Planner</title>
-<meta name="build" content="20261127-15">
+<meta name="build" content="20261202-5">
 <link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="manifest" href="manifest.json">
@@ -30,7 +30,7 @@ body{font-family:Inter,system-ui,sans-serif}
 .card{@apply bg-slate-900 border border-slate-800 rounded-2xl p-5}
 .inp{@apply w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-blue-500}
 .btn{@apply w-full text-white py-2.5 rounded-lg text-sm font-medium transition}
-.tab-btn{@apply px-4 py-2 text-sm font-medium rounded-lg text-slate-400 whitespace-nowrap}
+.tab-btn{@apply px-3 py-1.5 text-xs font-medium rounded-lg text-slate-400 whitespace-nowrap}
 .tab-btn.on{@apply bg-blue-600 text-white}
 .row{@apply flex justify-between items-center bg-slate-950 p-2.5 rounded-lg border border-slate-800 text-xs}
 .lbl{@apply block text-xs text-slate-400 mb-1}
@@ -511,7 +511,7 @@ html[data-theme] .via-indigo-500{--tw-gradient-stops:var(--tw-gradient-from),var
 <div id="repModal" class="modal"><div class="w-full max-w-3xl max-h-[92vh] flex flex-col gap-3">
   <div class="flex gap-3"><button id="repDl" onclick="downloadPdf()" class="btn bg-blue-600 hover:bg-blue-500"><i class="fa-solid fa-download mr-1"></i> Download PDF</button>
     <button onclick="modal('repModal',0)" class="btn bg-slate-800 hover:bg-slate-700">Close</button></div>
-  <div class="overflow-auto rounded-xl bg-white"><div id="rep" class="rep"></div></div>
+  <div id="repBox" class="overflow-auto rounded-xl bg-white mx-auto max-w-full"><div id="repSizer" style="overflow:hidden"><div id="rep" class="rep" style="transform-origin:0 0"></div></div></div>
 </div></div>
 <div id="presence" class="modal"><div class="card max-w-sm w-full text-center space-y-4">
   <div class="text-amber-400 text-5xl"><i class="fa-solid fa-user-clock"></i></div>
@@ -625,6 +625,7 @@ html[data-theme] .via-indigo-500{--tw-gradient-stops:var(--tw-gradient-from),var
 </div></div>
 
 <script>
+try { Object.keys(localStorage).filter(k => /^ev_lang/i.test(k)).forEach(k => localStorage.removeItem(k)); } catch (e) {}
 const sb = supabase.createClient("https://kuescglkkpvsqqxnubww.supabase.co", "sb_publishable_su-MHh5kE2EuainNOAGuJA_EP0p7Mrb");
 const BUILD = (document.querySelector('meta[name="build"]') || {}).content;
 const VAPID_PUBLIC = 'BMrEAnSHAO645NCUWQheW_MQM9EmLPcNkRFuFxi3T02KjkAo_ZO56qbpvPDWWVCngfIDtjUz3UpnRwV78vJ9Tvg';
@@ -784,12 +785,15 @@ async function rows(table, cacheOnly) {
       return { data, error };
     };
     let res = await fetchAll();
+    let authOk = true;
     if (!res.error && !res.data.length && r.length) {
-      try { await Promise.race([sb.auth.getSession(), new Promise(x => setTimeout(x, 3000))]); } catch (e) {}
-      await new Promise(x => setTimeout(x, 800));
+      authOk = await freshAuth(true);
+      await new Promise(x => setTimeout(x, 500));
       res = await fetchAll();
     }
-    if (res.error) console.error('load ' + table, res.error); else { r = res.data || []; localStorage.setItem(key, JSON.stringify(r)); }
+    if (res.error) console.error('load ' + table, res.error);
+    else if (!authOk && !res.data.length && r.length) console.warn('empty result with bad session, keeping cached ' + table);
+    else { r = res.data || []; localStorage.setItem(key, JSON.stringify(r)); }
   }
   const all = [...r, ...Q().filter(i => i.table === table && i.row.user_id === user.id).map(i => ({ ...i.row, _local: 1, _qi: Q().indexOf(i) }))];
   if (table !== 'study_tests') return all;
@@ -807,7 +811,22 @@ function delQ(t, i) {
   if (!confirm('Delete this item?')) return;
   const q = Q(); if (q[i] && q[i].table === t) q.splice(i, 1); setQ(q); refresh();
 }
-let refreshSeq = 0, dataLoaded = false;
+let refreshSeq = 0, dataLoaded = false, guardAt = 0;
+async function sessionGuard() {
+  if (!user || !navigator.onLine || Date.now() - guardAt < 60000) return true;
+  guardAt = Date.now();
+  try {
+    const { data, error } = await sb.auth.getUser();
+    if (error || !data || !data.user) {
+      if (error && !/jwt|token|session|unauthor|401|403|not found/i.test((error.message || '') + (error.status || ''))) return true;
+      try { await sb.auth.signOut(); } catch (e) {}
+      alert('Your login expired. Please sign in again. Your data is safe on the server.');
+      location.reload();
+      return false;
+    }
+  } catch (e) { console.error('guard', e); }
+  return true;
+}
 const TABLES = ['study_sessions', 'classes', 'exams', 'exam_grades', 'study_tests'];
 function applyData(got, days) {
   [D.sessions, D.classes, D.exams, D.grades, D.tests] = got; D.days = days;
@@ -834,7 +853,8 @@ async function refresh() {
   const my = ++refreshSeq;
   try {
     await sync(); pushFlush();
-    try { await Promise.race([sb.auth.getSession(), new Promise(x => setTimeout(x, 4000))]); } catch (e) {}
+    try { await Promise.race([freshAuth(), new Promise(x => setTimeout(x, 6000))]); } catch (e) {}
+    if (!await sessionGuard()) return;
     const got = await Promise.all(TABLES.map(t => rows(t)));
     let days; const oldDays = LS('ev_days_' + user.id, []);
     try {
@@ -1370,7 +1390,7 @@ function topicList(v) {
   return [{ t: v, s: 0 }];
 }
 function togglePomo() { pomo = $('pomoOn').checked; $('pomoSet').classList.toggle('hidden', !pomo); pLeft = 0; pState = 'study'; draw(); }
-async function finishTimer(at) {
+async function finishTimer(at, dedupe) {
   const when = at instanceof Date ? at : new Date();
   modal('confirm', 0);
   clearInterval(tInt); running = false; askOpen = false; presenceSecs = 0; modal('presence', 0); localStorage.removeItem('ev_timer');
@@ -1383,7 +1403,11 @@ async function finishTimer(at) {
   localStorage.removeItem('ev_timer');
   ui(); $('swStatus').textContent = 'Finished & Saved!';
   for (const [subject, secs] of parts)
-    if (secs >= 15) { const tp = topicPack(topics, tsg, subject, secs); await save('study_sessions', { subject, duration_minutes: Math.max(1, Math.round(secs / 60)), type: 'stopwatch', created_at: when.toISOString(), ...(tp ? { topic: tp } : {}) }); }
+    if (secs >= 15) {
+      const mins = Math.max(1, Math.round(secs / 60));
+      if (dedupe && D.sessions.some(x => x.type !== 'manual' && x.subject === subject && dayKey(x.created_at) === dayKey(when) && Math.abs((+x.duration_minutes || 0) - mins) <= 1)) continue;
+      const tp = topicPack(topics, tsg, subject, secs); await save('study_sessions', { subject, duration_minutes: mins, type: 'stopwatch', created_at: when.toISOString(), ...(tp ? { topic: tp } : {}) });
+    }
   localStorage.removeItem('ev_timer');
   await leaveRoom();
   await refresh();
@@ -1438,10 +1462,15 @@ async function autoSaveForgotten() {
   if (actAt >= cut.getTime()) return false;
   autoBusy = true;
   try {
+    if (navigator.onLine) {
+      await remotePull();
+      if (!(base > 0)) return false;
+      await refresh();
+    }
     const dKey = toYMD(new Date(actAt - AUTO_HOUR * 3600e3));
     const at = toYMD(new Date(actAt)) === dKey ? new Date(actAt) : new Date(dKey + 'T23:59:00');
     modal('presStop', 0);
-    await finishTimer(at);
+    await finishTimer(at, true);
     $('swStatus').textContent = 'Auto-saved to ' + fmtY(ymd(dKey));
     notify('EDUVEX', 'Your paused stopwatch was saved automatically to ' + fmtY(ymd(dKey)) + '.', 'ev-autosave');
     return true;
@@ -1468,6 +1497,30 @@ async function checkUpdate(auto) {
   } catch (e) { console.error('update check', e); }
 }
 function applyUpdate() { location.reload(); }
+
+// ---------- Fresh auth (fixes expired token after minimizing) ----------
+let authP = null, authAt = 0;
+const authErr = e => !!e && /jwt|token|row-level|permission|unauthor|401|403/i.test((e.message || '') + (e.code || ''));
+function freshAuth(force) {
+  if (!user || !navigator.onLine) return Promise.resolve(false);
+  if (!force && authP) return authP;
+  if (!force && Date.now() - authAt < 20000) return Promise.resolve(true);
+  authP = (async () => {
+    try {
+      const { data, error } = await sb.auth.getSession();
+      const exp = data && data.session ? data.session.expires_at * 1000 : 0;
+      if (force || error || !data.session || exp - Date.now() < 60000) {
+        const r = await sb.auth.refreshSession();
+        if (r.error || !r.data.session) return false;
+        user = r.data.session.user;
+      }
+      authAt = Date.now();
+      return true;
+    } catch (e) { console.error('freshAuth', e); return false; }
+    finally { authP = null; }
+  })();
+  return authP;
+}
 
 // ---------- Reminders ----------
 const b64u = s => Uint8Array.from(atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -1784,7 +1837,7 @@ async function openReport() {
     h += '<h2>Study hours per day</h2><canvas id="repC1" width="730" height="260"></canvas>';
     if (tests) h += '<h2>Tests per day</h2><canvas id="repC2" width="730" height="260"></canvas>';
   }
-  $('rep').innerHTML = h; modal('repModal', 1); repName = `EDUVEX-${kind}-${keys[0]}`;
+  $('rep').innerHTML = h; modal('repModal', 1); fitRep(); repName = `EDUVEX-${kind}-${keys[0]}`;
   if (repC1) repC1.destroy(); if (repC2) repC2.destroy(); repC1 = repC2 = null;
   if (kind === 'daily') return;
   const labels = days.map(d => kind === 'weekly' ? [(CAL === 'shamsi' ? DAYSF : DAYSE)[dayIdx(d)], fmt(d)] : kind === 'range' ? fmt(d) : pc(d).d);
@@ -1796,12 +1849,29 @@ async function openReport() {
   if (tests) repC2 = new Chart($('repC2'), { type: 'bar', options: opt('tests', { precision: 0 }),
     data: { labels, datasets: names.filter(n => sub[n].tests).map(n => ({ label: n, backgroundColor: color(n), data: keys.map(k => tst.filter(t => t.subject === n && t.test_date === k).reduce((a, t) => a + +t.count, 0)) })) } });
 }
+function fitRep(reset) {
+  const rep = $('rep'), sz = $('repSizer'), box = $('repBox');
+  if (!rep || !sz || !box) return;
+  rep.style.transform = ''; sz.style.width = ''; sz.style.height = '';
+  if (reset) return;
+  const W = 794, H = rep.offsetHeight || 1;
+  const availW = Math.min(window.innerWidth - 32, 768);
+  const availH = window.innerHeight * 0.92 - 70;
+  const sc = Math.min(1, availW / W, availH / H);
+  if (sc < 1) {
+    rep.style.transform = `scale(${sc})`;
+    sz.style.width = (W * sc) + 'px'; sz.style.height = (H * sc) + 'px';
+  }
+}
+window.addEventListener('resize', () => { if ($('repModal').classList.contains('show')) fitRep(); });
 async function downloadPdf() {
   const btn = $('repDl'), old = btn.innerHTML;
   btn.disabled = true; btn.textContent = 'Preparing...';
   try {
     await Promise.all([loadScript(H2C), loadScript(JSPDF)]);
+    fitRep(true);
     const canvas = await html2canvas($('rep'), { scale: 2, backgroundColor: '#ffffff', useCORS: true });
+    fitRep();
     const pdf = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' });
     const pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight(), pagePx = Math.floor(canvas.width * ph / pw);
     for (let y = 0, p = 0; y < canvas.height; y += pagePx, p++) {
@@ -1811,7 +1881,7 @@ async function downloadPdf() {
       pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pw, part.height * pw / canvas.width);
     }
     pdf.save(repName + '.pdf');
-  } catch (e) { console.error(e); alert('Could not create the PDF: ' + e.message); }
+  } catch (e) { console.error(e); fitRep(); alert('Could not create the PDF: ' + e.message); }
   btn.disabled = false; btn.innerHTML = old;
 }
 
@@ -1824,6 +1894,7 @@ async function pushStreak(n) {
 let lbData = null;
 async function loadLB() {
   if (!user || !navigator.onLine) return;
+  if (!await freshAuth()) return;
   const { data, error } = await sb.from('leaderboard').select('*').gte('streak', LB_MIN).order('streak', { ascending: false }).limit(50);
   if (error) return console.error('leaderboard', error);
   lbData = data || []; renderLB();
@@ -2135,6 +2206,7 @@ function duelsRender() {
 async function duelsLoad(force) {
   if (!user || !navigator.onLine) return;
   if (duelBusy && !force) return;
+  if (!await freshAuth()) return;
   duelBusy = true; duelLast = Date.now();
   try {
     const since = yesterdayK();
@@ -2352,16 +2424,24 @@ async function leaveRoom() {
 }
 async function syncRoom() {
   if (!user || !navigator.onLine) return;
+  if (!await freshAuth()) return;
   if (inRoom) {
-    const { error } = await sb.from('room_members').upsert({
+    const row = {
       user_id: user.id,
       username: $('anon').checked ? 'Anonymous Member' : user.email.split('@')[0],
       is_studying: running && pState === 'study',
       live_seconds: base,
       current_subject: packSubject(),
       last_active: new Date().toISOString()
-    }, { onConflict: 'user_id' });
-    if (error) { console.error('room', error); if (!syncRoom.warned) { syncRoom.warned = 1; alert('Could not join the study room: ' + error.message); } }
+    };
+    let { error } = await sb.from('room_members').upsert(row, { onConflict: 'user_id' });
+    if (error && authErr(error) && await freshAuth(true)) {
+      ({ error } = await sb.from('room_members').upsert({ ...row, user_id: user.id }, { onConflict: 'user_id' }));
+    }
+    if (error) {
+      console.error('room', error);
+      if (!authErr(error) && !syncRoom.warned) { syncRoom.warned = 1; alert('Could not join the study room: ' + error.message); }
+    }
   }
   const { data } = await sb.from('room_members').select('*');
   roomRows = (data || []).filter(m => !m.last_active || Date.now() - new Date(m.last_active) < ROOM_STALE); roomAt = Date.now();
@@ -2482,7 +2562,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.addEventListener('online', () => { status(); refresh(); });
   window.addEventListener('offline', status);
   ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, presenceTouch, { passive: true }));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (running) tick(); if (inRoom) syncRoom(); duelsPush(); autoSaveForgotten(); checkUpdate(false); if (focusActive) wakeOn(); } });
+  document.addEventListener('visibilitychange', async () => { if (!document.hidden) { await freshAuth(); if (running) tick(); if (inRoom) syncRoom(); duelsPush(); autoSaveForgotten(); checkUpdate(false); if (focusActive) wakeOn(); } });
   window.addEventListener('storage', e => { if ((e.key === 'ev_timer_done' || e.key === 'ev_timer_finished_at') && runId && (e.newValue === runId || isStale(runId))) abandon(); });
   checkUpdate(true);
   let session = null, slow = false;
@@ -2503,5 +2583,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 </script>
 <script src="eduvex-polish.js?v=4"></script>
 <script src="eduvex-library.js?v=8"></script>
+<script src="eduvex-hall.js?v=9"></script>
+
+
 </body>
 </html>
