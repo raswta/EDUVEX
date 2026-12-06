@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>EDUVEX - Live Study Planner</title>
-<meta name="build" content="20261202-8">
+<meta name="build" content="20261205-1">
 <link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="manifest" href="manifest.json">
@@ -339,21 +339,21 @@ html[data-theme] .via-indigo-500{--tw-gradient-stops:var(--tw-gradient-from),var
       <h3 class="text-xs font-semibold text-amber-400"><i class="fa-solid fa-star mr-1"></i> Log Exam Score</h3>
       <div class="grid md:grid-cols-5 gap-3 text-xs">
         <input id="gTitle" placeholder="Exam title" class="inp">
-        <input id="gScore" type="number" placeholder="Score" class="inp">
-        <input id="gMax" type="number" value="100" placeholder="Max score" class="inp">
+        
+        
         <div id="gDate" class="grid grid-cols-3 gap-1"></div>
-        <button onclick="saveGrade()" class="bg-amber-600 hover:bg-amber-500 rounded-lg font-medium py-2">Save Grade</button>
+        <div class="md:col-span-5 space-y-2"><div id="gParts" class="space-y-2"></div><div class="flex items-center justify-between gap-2 flex-wrap"><button onclick="gAddPart()" class="bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg">+ Add subject</button><span id="gTotal" class="text-amber-300 font-mono"></span></div><button onclick="saveGrade()" class="w-full bg-amber-600 hover:bg-amber-500 rounded-lg font-medium py-2">Save Exam</button></div>
       </div>
     </div>
     <div class="card !p-3 flex flex-wrap gap-3 items-center justify-between text-xs">
       <select id="chartMode" onchange="renderCharts()" class="bg-slate-950 border border-slate-800 rounded px-2 py-1">
         <option value="stacked">Stacked (by subject)</option><option value="total">Total hours line</option></select>
       <label class="text-emerald-400 cursor-pointer"><input type="checkbox" id="layerClasses" checked onchange="renderCharts()"> Classes layer</label>
-      <label class="text-amber-400 cursor-pointer"><input type="checkbox" id="layerGrades" checked onchange="renderCharts()"> Grades overlay</label>
+      <label class="hidden"><input type="checkbox" id="layerGrades" onchange="renderCharts()"></label>
     </div>
     <div class="grid md:grid-cols-2 gap-6">
       <div class="card"><h3 class="text-sm font-semibold text-slate-400 mb-2">Weekly (Saturday to Friday)</h3><div class="relative h-[260px]"><canvas id="weeklyChart"></canvas></div></div>
-      <div class="card"><h3 class="text-sm font-semibold text-slate-400 mb-2">Monthly (day by day) &amp; grades</h3><div class="relative h-[260px]"><canvas id="monthlyChart"></canvas></div></div>
+      <div class="card"><h3 class="text-sm font-semibold text-slate-400 mb-2">Monthly (day by day)</h3><div class="relative h-[260px]"><canvas id="monthlyChart"></canvas></div></div><div class="card md:col-span-2"><h3 class="text-sm font-semibold text-slate-400 mb-2">Exams chart (% per subject &amp; total)</h3><div class="overflow-x-auto"><div id="examWrap" class="relative h-[320px]"><canvas id="examChart"></canvas></div></div><div id="gradeSum" class="mt-3 space-y-2"></div></div>
     </div>
   </div>
 
@@ -636,8 +636,8 @@ const DAY = 864e5;
 const DAYS = ['Saturday (Shanbeh)','Sunday (Yekshanbeh)','Monday (Doshanbeh)','Tuesday (Seshanbeh)','Wednesday (Chaharshanbeh)','Thursday (Panjshanbeh)','Friday (Jomeh)'];
 const DAYSF = ['Shanbeh','Yekshanbeh','Doshanbeh','Seshanbeh','Chaharshanbeh','Panjshanbeh','Jomeh'];
 const DAYSE = ['Saturday','Sunday','Monday','Tuesday','Wednesday','Thursday','Friday'];
-const SUBJ_COLORS = { 'mathematics': '#3a6fc8', 'maths': '#3a6fc8', 'math': '#3a6fc8', 'physics': '#1f9a68', 'biology': '#c2413b', 'chemistry': '#6f4bc4', 'general study': '#a8823a', 'other': '#64748b' };
-const COLOR_POOL = ['#c7762b','#b04a86','#3f9aa8','#8a9a2f','#5b6fd6','#a4685a','#7a8cae','#9a6fb0','#b8903a'];
+const SUBJ_COLORS = { 'mathematics': '#213A5C', 'maths': '#213A5C', 'math': '#213A5C', 'physics': '#C56026', 'biology': '#C94531', 'chemistry': '#388A7F', 'general study': '#888F3D', 'other': '#64748b' };
+const COLOR_POOL = ['#C18A48','#2A6F62','#A0525C','#7A8F4A','#B8774A','#4F7C8A','#8B6B4E','#C9A66B'];
 const empty = (ic, t, act, lbl) => `<div class="emp"><i class="fa-solid ${ic}"></i><span>${t}</span>${act ? `<button onclick="${act}" class="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1.5 rounded-lg text-[11px] font-medium">${lbl}</button>` : ''}</div>`;
 const LS = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 
@@ -735,7 +735,7 @@ function tab(id) {
   document.querySelectorAll('.tab').forEach(e => e.classList.add('hidden'));
   $(id).classList.remove('hidden');
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('on', b.dataset.t === id));
-  if (id === 'chartsTab') renderCharts();
+  if (id === 'chartsTab') { gRender(); renderCharts(); }
   if (id === 'roomTab') { checkStreakPerks(); syncRoom(); loadLB(); duelFillDays(); duelUsers(); duelsLoad(); }
   if (id === 'testsTab') renderTests();
   if (id === 'todoTab') todoRender();
@@ -978,6 +978,7 @@ async function changePassword() {
 
 // ---------- Subjects ----------
 function fillSubjects() {
+  try { gFillSubs(); } catch (e) {}
   [['swSubject',1],['manSubject',1],['exSubject',0],['clSubject',0],['ceSubject',0]].forEach(([id, add]) => {
     const e = $(id), v = e.value;
     e.innerHTML = subjects.map(s => `<option>${esc(s)}</option>`).join('') + (add ? '<option value="__new">+ Add New Subject</option>' : '');
@@ -1214,10 +1215,30 @@ function renderLists() {
 // ---------- Stopwatch ----------
 const isStale = id => !!id && parseInt(id) <= (+localStorage.getItem('ev_timer_finished_at') || 0);
 let actAt = 0;
+let runDay = '';
+function rollover(d) {
+  const k = dayKey(new Date());
+  if (!runDay) runDay = k;
+  if (k === runDay) return d;
+  runDay = k;
+  const cutMs = dayStart().getTime(), t0 = lastTick - d * 1000;
+  const raw = Math.max(0, Math.min(d, Math.floor((cutMs - t0) / 1000)));
+  const before = Math.min(raw, Math.max(0, PRES_EVERY - (presenceSecs - d)));
+  if (pState === 'study' && before > 0) { base += before; segs[curSub] = (segs[curSub] || 0) + before; }
+  const parts = Object.entries(segs), tp = tops, ts = tseg;
+  base = 0; segs = {}; tseg = {}; alerted = {};
+  const at = new Date(cutMs - 60000);
+  (async () => {
+    for (const [subject, secs] of parts)
+      if (secs >= 15) { const t = topicPack(tp, ts, subject, secs); await save('study_sessions', { subject, duration_minutes: Math.max(1, Math.round(secs / 60)), type: 'stopwatch', created_at: at.toISOString(), ...(t ? { topic: t } : {}) }); }
+    refresh(); duelsPush();
+  })();
+  return d - raw;
+}
 function persist() {
   if (runId && (isStale(runId) || localStorage.getItem('ev_timer_done') === runId)) return abandon();
   if (!running && base === 0) return localStorage.removeItem('ev_timer');
-  localStorage.setItem('ev_timer', JSON.stringify({ id: runId, running, base, lastTick, act: actAt, subject: curSub, segs, tops, tseg, pres: presenceSecs }));
+  localStorage.setItem('ev_timer', JSON.stringify({ rd: runDay, id: runId, running, base, lastTick, act: actAt, subject: curSub, segs, tops, tseg, pres: presenceSecs }));
 }
 let remAt = 0, remote = null, pullLast = 0;
 const DEV = localStorage.getItem('ev_dev') || (() => { const d = Math.random().toString(36).slice(2, 10); localStorage.setItem('ev_dev', d); return d; })();
@@ -1234,7 +1255,7 @@ async function remotePull() {
   if (!user || !navigator.onLine) return;
   pullLast = Date.now();
   try {
-    const { data, error } = await sb.from('live_timer').select('state,updated_at').eq('user_id', user.id).maybeSingle();
+    const { data, error } = await Promise.race([sb.from('live_timer').select('state,updated_at').eq('user_id', user.id).maybeSingle(), new Promise(r => setTimeout(() => r({ data: null, error: { message: 'timeout' } }), 8000))]);
     if (error) console.error('live_timer pull', error);
     if (!data || !data.state) { remote = null; return remBar(); }
     const st = data.state, t = new Date(data.updated_at).getTime();
@@ -1330,7 +1351,7 @@ function tick() {
   const d = Math.floor((Date.now() - lastTick) / 1000);
   if (d < 1) return;
   lastTick += d * 1000; presenceSecs += d; actAt = Date.now();
-  if (pState === 'study') { base += d; segs[curSub] = (segs[curSub] || 0) + d; const tp = tops[curSub] || ''; (tseg[curSub] = tseg[curSub] || {})[tp] = (tseg[curSub][tp] || 0) + d; }
+  const dd = rollover(d); if (pState === 'study') { base += dd; segs[curSub] = (segs[curSub] || 0) + dd; const tp = tops[curSub] || ''; (tseg[curSub] = tseg[curSub] || {})[tp] = (tseg[curSub][tp] || 0) + dd; }
   if (pomo) {
     pLeft -= d;
     if (pLeft <= 0) {
@@ -1352,7 +1373,7 @@ function toggleTimer() {
     if (!localStorage.getItem('ev_push') && 'Notification' in window) modal('notif', 1);
     presenceSecs = 0; askOpen = false;
     const tv = $('swTopic').value.trim(); curSub = getSubject('swSubject', 'swCustom'); if (tv) tops[curSub] = tv; showTopic();
-    if (!runId) runId = Date.now() + '-' + Math.random().toString(36).slice(2, 6); clearInterval(tInt); running = true; lastTick = Date.now(); actAt = Date.now();
+    if (!runId) runId = Date.now() + '-' + Math.random().toString(36).slice(2, 6); if (!runDay || !base) runDay = dayKey(new Date()); clearInterval(tInt); running = true; lastTick = Date.now(); actAt = Date.now();
     if (pomo && pLeft <= 0) { pState = 'study'; pLeft = (+$('pomoStudy').value || 50) * 60; }
     tInt = setInterval(tick, 1000);
     pushSchedule();
@@ -1424,13 +1445,13 @@ function restoreTimer() {
   const s = LS('ev_timer', null);
   if (!s) return;
   if (s.id && (s.id === localStorage.getItem('ev_timer_done') || isStale(s.id))) { localStorage.removeItem('ev_timer'); return; }
-  runId = s.id || null;
+  runId = s.id || null; runDay = s.rd || '';
   base = s.base || 0; presenceSecs = s.pres || 0; actAt = s.act || s.lastTick || Date.now();
   [[600, '10'], [1800, '30']].forEach(([sec, m]) => { if (base >= sec) alerted[m] = 1; });
   curSub = s.subject || 'General Study';
   segs = s.segs || { [curSub]: base };
   tops = s.tops || {}; tseg = s.tseg || {}; $('swTopic').value = tops[curSub] || ''; showTopic();
-  if (s.running) { const gap = Math.max(0, Math.floor((Date.now() - s.lastTick) / 1000)); base += gap; presenceSecs += gap; segs[curSub] = (segs[curSub] || 0) + gap; const tp0 = tops[curSub] || ''; (tseg[curSub] = tseg[curSub] || {})[tp0] = (tseg[curSub][tp0] || 0) + gap; running = true; lastTick = Date.now(); clearInterval(tInt); tInt = setInterval(tick, 1000); }
+  if (s.running) { const gap = Math.max(0, Math.floor((Date.now() - s.lastTick) / 1000)); running = true; lastTick = s.lastTick || Date.now(); clearInterval(tInt); tInt = setInterval(tick, 1000); tick(); }
   setTimeout(() => { if ([...$('swSubject').options].some(o => o.value === s.subject)) $('swSubject').value = s.subject; }, 600);
   ui(); presenceStep();
 }
@@ -1461,18 +1482,19 @@ function presenceExpire() {
 
 // ---------- Auto-save at 3:00 AM ----------
 const AUTO_HOUR = DAY_CUT;
-let autoBusy = false;
+let autoBusy = false, autoBusyAt = 0;
 async function autoSaveForgotten() {
+  if (autoBusy && Date.now() - autoBusyAt > 45000) autoBusy = false;
   if (autoBusy || !user || running || !(base > 0)) return false;
   const cut = new Date(); cut.setHours(AUTO_HOUR, 0, 0, 0); if (cut > new Date()) cut.setDate(cut.getDate() - 1);
   if (!actAt) { actAt = Date.now(); persist(); return false; }
   if (actAt >= cut.getTime()) return false;
-  autoBusy = true;
+  autoBusy = true; autoBusyAt = Date.now();
   try {
     if (navigator.onLine) {
       await remotePull();
       if (!(base > 0)) return false;
-      await refresh();
+      await Promise.race([refresh(), new Promise(r => setTimeout(r, 12000))]);
     }
     const dKey = toYMD(new Date(actAt - AUTO_HOUR * 3600e3));
     const at = toYMD(new Date(actAt)) === dKey ? new Date(actAt) : new Date(dKey + 'T23:59:00');
@@ -1481,7 +1503,7 @@ async function autoSaveForgotten() {
     $('swStatus').textContent = 'Auto-saved to ' + fmtY(ymd(dKey));
     notify('EDUVEX', 'Your paused stopwatch was saved automatically to ' + fmtY(ymd(dKey)) + '.', 'ev-autosave');
     return true;
-  } catch (e) { console.error('autosave', e); return false; }
+  } catch (e) { console.error('autosave', e); $('swStatus').textContent = 'Auto-save failed: ' + ((e && e.message) || e); return false; }
   finally { autoBusy = false; }
 }
 setInterval(autoSaveForgotten, 60000);
@@ -1694,11 +1716,72 @@ async function saveExam() {
   await save('exams', { title, subject: $('exSubject').value, exam_date: pickGet('exDate'), topics: $('exTopics').value.trim() });
   $('exTitle').value = ''; $('exTopics').value = ''; refresh();
 }
-async function saveGrade() {
+async function saveGradeOld() {
   const title = $('gTitle').value.trim(), score = parseFloat($('gScore').value), max = parseFloat($('gMax').value) || 100;
   if (!title || isNaN(score)) return alert('Enter a valid title and score');
   await save('exam_grades', { title, score, max_score: max, grade_date: pickGet('gDate') });
   $('gTitle').value = ''; $('gScore').value = ''; refresh();
+}
+
+// ---------- Exams (multi-subject) ----------
+let eChart = null;
+let gP = [{ subject: '', score: '', max: '100' }];
+const gp = g => Array.isArray(g.parts) ? g.parts : [];
+const gpct = (s, m) => +((+s) / (+m || 100) * 100).toFixed(1);
+function gSync() { document.querySelectorAll('#gParts [data-gi]').forEach(r => { gP[+r.dataset.gi] = { subject: r.querySelector('select').value, score: r.querySelector('.gs').value, max: r.querySelector('.gm').value }; }); }
+function gDraw() {
+  $('gParts').innerHTML = gP.map((p, i) => `<div data-gi="${i}" class="grid grid-cols-[1fr_4.5rem_4.5rem_auto] gap-2 items-center">
+    <select class="inp !px-2" onchange="gCalc()">${subjects.map(s => `<option ${s === p.subject ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+    <input type="number" step="any" class="inp gs" placeholder="Score" value="${esc(p.score)}" oninput="gCalc()">
+    <input type="number" step="any" class="inp gm" placeholder="Max" value="${esc(p.max)}" oninput="gCalc()">
+    <button onclick="gDelPart(${i})" class="text-red-400 px-1"><i class="fa-solid fa-xmark"></i></button></div>`).join('');
+  gCalc();
+}
+function gRender() { gSync(); gDraw(); }
+function gFillSubs() { document.querySelectorAll('#gParts select').forEach(s => { const v = s.value; s.innerHTML = subjects.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join(''); }); }
+function gAddPart() { gSync(); const used = gP.map(p => p.subject || subjects[0]); gP.push({ subject: subjects.find(s => !used.includes(s)) || '', score: '', max: '100' }); gDraw(); }
+function gDelPart(i) { gSync(); gP.splice(i, 1); if (!gP.length) gP.push({ subject: '', score: '', max: '100' }); gDraw(); }
+function gCalc() {
+  gSync();
+  const ok = gP.filter(p => p.score !== '' && +p.max > 0);
+  const ts = ok.reduce((a, p) => a + +p.score, 0), tm = ok.reduce((a, p) => a + +p.max, 0);
+  $('gTotal').textContent = ok.length ? ok.map(p => `${p.subject} ${gpct(p.score, p.max)}%`).join(' · ') + `  |  Total ${ts}/${tm} = ${gpct(ts, tm)}%` : '';
+}
+async function saveGrade() {
+  gSync();
+  const title = $('gTitle').value.trim();
+  const parts = gP.filter(p => p.score !== '' && !isNaN(+p.score) && +p.max > 0).map(p => ({ subject: p.subject, score: +p.score, max: +p.max }));
+  if (!title || !parts.length) return alert('Enter the exam title and at least one subject score');
+  if (new Set(parts.map(p => p.subject)).size !== parts.length) return alert('Each subject can appear only once in an exam');
+  const score = parts.reduce((a, p) => a + p.score, 0), max = parts.reduce((a, p) => a + p.max, 0);
+  await save('exam_grades', { title, score, max_score: max, grade_date: pickGet('gDate'), parts });
+  $('gTitle').value = ''; gP = [{ subject: '', score: '', max: '100' }]; gDraw(); refresh();
+}
+function renderExamChart() {
+  const cv = $('examChart'); if (!cv) return;
+  const ex = D.grades.slice().sort((a, b) => a.grade_date < b.grade_date ? -1 : a.grade_date > b.grade_date ? 1 : String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  const labels = ex.map(g => [fmt(ymd(g.grade_date)), g.title.length > 14 ? g.title.slice(0, 13) + '…' : g.title]);
+  const subs = [...new Set(ex.flatMap(g => gp(g).map(p => p.subject)))];
+  const find = (g, n) => gp(g).find(x => x.subject === n);
+  const sets = subs.map(n => ({ label: n, data: ex.map(g => { const p = find(g, n); return p ? gpct(p.score, p.max) : null; }),
+    raw: ex.map(g => { const p = find(g, n); return p ? `${p.score}/${p.max}` : ''; }),
+    borderColor: color(n), backgroundColor: color(n), borderWidth: 2, pointRadius: 5, pointHoverRadius: 7, tension: .15, spanGaps: true }));
+  sets.push({ label: 'Total %', data: ex.map(g => gpct(g.score, g.max_score)), raw: ex.map(g => `${g.score}/${g.max_score}`),
+    borderColor: '#facc15', backgroundColor: '#facc15', borderDash: [6, 4], borderWidth: 2, pointStyle: 'rectRot', pointRadius: 7, pointHoverRadius: 9, tension: .15, spanGaps: true });
+  $('examWrap').style.minWidth = Math.max(0, ex.length * 70) + 'px';
+  if (eChart) eChart.destroy();
+  eChart = new Chart(cv, { type: 'line', data: { labels, datasets: sets }, options: { responsive: true, maintainAspectRatio: false,
+    scales: { y: { min: 0, max: 100, ticks: { stepSize: 10, callback: v => v + '%' }, title: { display: true, text: '% of max score' } } },
+    plugins: { legend: { labels: { boxWidth: 12, font: { size: 10 } } },
+      tooltip: { callbacks: { title: it => { const g = ex[it[0].dataIndex]; return g.title + ' · ' + fmtY(ymd(g.grade_date)); },
+        label: c => `${c.dataset.label}: ${c.parsed.y}% (${c.dataset.raw[c.dataIndex]})` } } } } });
+  const arrow = d => d > 0 ? `<span class="text-emerald-400">▲ +${d.toFixed(1)}</span>` : d < 0 ? `<span class="text-red-400">▼ ${d.toFixed(1)}</span>` : '<span class="text-slate-400">= 0</span>';
+  const series = [{ n: 'Total', c: '#facc15', v: sets[sets.length - 1].data }, ...subs.map((n, i) => ({ n, c: color(n), v: sets[i].data.filter(x => x !== null) }))];
+  $('gradeSum').innerHTML = !ex.length ? empty('fa-star', 'No exams yet. Log your first exam score above.') :
+    series.map(s => { const l = s.v[s.v.length - 1];
+      return `<div class="row"><span class="flex items-center gap-2"><span class="w-3 h-3 rounded-full" style="background:${s.c}"></span><b>${esc(s.n)}</b></span><span class="font-mono text-right">${l}%${s.v.length > 1 ? ` · vs last ${arrow(l - s.v[s.v.length - 2])} · vs first ${arrow(l - s.v[0])}` : ''}</span></div>`; }).join('')
+    + '<div class="text-[11px] font-semibold text-slate-400 pt-2">Logged exams</div><div class="space-y-2 max-h-48 overflow-y-auto">'
+    + ex.slice().reverse().map(g => `<div class="row"><span><b>${esc(g.title)}</b> <span class="text-slate-400">· ${fmtY(ymd(g.grade_date))}</span>${gp(g).length ? `<span class="block text-[10px] text-slate-400">${gp(g).map(p => `${esc(p.subject)} ${gpct(p.score, p.max)}%`).join(' · ')}</span>` : ''}</span><span class="flex items-center font-mono shrink-0 ml-2">${gpct(g.score, g.max_score)}%${g.id ? `<button onclick="del('exam_grades','${g.id}')" class="text-red-400 ml-3"><i class="fa-solid fa-trash"></i></button>` : ''}</span></div>`).join('') + '</div>';
 }
 
 // ---------- To-Do ----------
@@ -2527,7 +2610,7 @@ function dailySets(days, mode, showCl) {
 function renderCharts() {
   if ($('chartsTab').classList.contains('hidden') || !starts.length) return;
   if (!oldLoaded && (addDays(weekStart(logicalNow()), -7 * +$('weekSel').value) < winStart() || starts[+$('monthSel').value] < winStart())) { oldLoaded = true; refresh(); return; }
-  const mode = $('chartMode').value, showCl = $('layerClasses').checked, showGr = $('layerGrades').checked, st = mode === 'stacked';
+  try { renderExamChart(); } catch (e) { console.error(e); } const mode = $('chartMode').value, showCl = $('layerClasses').checked, showGr = $('layerGrades').checked, st = mode === 'stacked';
   const yAxis = (extra = {}) => ({ stacked: st, beginAtZero: true, min: 0, max: 20, ticks: { stepSize: 1 }, title: { display: true, text: 'hours' }, ...extra });
   const legend = { labels: { boxWidth: 12, font: { size: 10 }, filter: (it, d) => {
     const ds = d.datasets[it.datasetIndex];
@@ -2584,6 +2667,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initArchive(); fillPeriods(); fillSubjects(); restoreTimer(); status(); calUI(); pushUI(); showTopic(); duelFillDays(); applyLbDrawer();
   window.addEventListener('online', () => { status(); refresh(); });
   window.addEventListener('offline', status);
+  window.addEventListener('pageshow', () => autoSaveForgotten()); window.addEventListener('focus', () => autoSaveForgotten());
   ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, presenceTouch, { passive: true }));
   document.addEventListener('visibilitychange', async () => { if (document.hidden) { if (inRoom) syncRoom(); return; } if (!document.hidden) { await freshAuth(); if (running) tick(); if (inRoom) syncRoom(); duelsPush(); autoSaveForgotten(); checkUpdate(false); if (focusActive) wakeOn(); } });
   window.addEventListener('storage', e => { if ((e.key === 'ev_timer_done' || e.key === 'ev_timer_finished_at') && runId && (e.newValue === runId || isStale(runId))) abandon(); });
