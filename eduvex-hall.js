@@ -254,9 +254,18 @@
   }
 
   // third button next to Names / Library
-  const tg = document.querySelector('#roomTab .rv-tg');
-  if (tg && !document.getElementById('rvHall')) {
-    const b = document.createElement('button'); b.id = 'rvHall'; b.className = 'rv-b';
+  function addHallBtn() {
+    if (document.getElementById('rvHall')) return;
+    const st = 'padding:5px 12px;border-radius:8px;background:#1e293b;color:#e2e8f0;font-size:12px;border:0';
+    let tg = document.querySelector('#roomTab .rv-tg'), own = false;
+    if (!tg && rl && rl.parentNode) {
+      own = true; tg = document.createElement('div'); tg.className = 'rv-tg'; tg.style.cssText = 'display:flex;gap:6px;margin-bottom:8px';
+      const l = document.createElement('button'); l.id = 'rvList'; l.className = 'rv-b'; l.style.cssText = st; l.textContent = 'Names';
+      l.setAttribute('onclick', "localStorage.setItem('" + VKEY + "','list');renderRoom()");
+      tg.appendChild(l); rl.parentNode.insertBefore(tg, rl);
+    }
+    if (!tg) return;
+    const b = document.createElement('button'); b.id = 'rvHall'; b.className = 'rv-b'; if (own) b.style.cssText = st;
     b.setAttribute('onclick', 'setHall()'); tg.appendChild(b);
   }
   window.setHall = function () { localStorage.setItem(VKEY, 'hall'); renderRoom(); };
@@ -274,10 +283,12 @@
   }
 
   // turn the character PNGs into real low-res pixel art (cached)
-  const PXC = {};
-  function pixImg(img) {
-    const src = img.dataset.pix;
-    if (PXC[src]) { img.src = PXC[src]; return; }
+  const PXC = {}, PXW = {};
+  function pixLoad(src, cb) {
+    if (PXC[src]) { if (cb) cb(); return; }
+    (PXW[src] = PXW[src] || []).push(cb || (() => {}));
+    if (PXW[src].length > 1) return;
+    const done = () => PXW[src].splice(0).forEach(f => f());
     const im = new Image();
     im.onload = () => {
       try {
@@ -286,11 +297,18 @@
         x.drawImage(im, (30 - w) / 2, (30 - h) / 2, w, h);
         const d = x.getImageData(0, 0, 30, 30);
         for (let i = 3; i < d.data.length; i += 4) d.data[i] = d.data[i] > 110 ? 255 : 0;
-        x.putImageData(d, 0, 0); PXC[src] = c.toDataURL(); img.src = PXC[src];
-      } catch (e) {}
+        x.putImageData(d, 0, 0); PXC[src] = c.toDataURL();
+      } catch (e) { PXC[src] = src; }
+      done();
     };
+    im.onerror = () => { PXC[src] = src; done(); };
     im.src = src;
   }
+  function pixImg(img) {
+    const src = img.dataset.pix;
+    pixLoad(src, () => { if (img.isConnected) img.src = PXC[src]; });
+  }
+
 
   function secs(m) {
     if (m.user_id === user.id && (running || base > 0)) return base;
@@ -298,9 +316,12 @@
     const el = Math.max(0, Math.min(10, (Date.now() - roomAt) / 1000));
     return (m.live_seconds || 0) + (m.is_studying ? (age > 20 ? Math.min(age, PRES_EVERY + PRES_GRACE) : el) : 0);
   }
+  let myCur = 0, myCurAt = 0;
   const lvl = m => {
     const e = (typeof lbData !== 'undefined' && lbData || []).find(x => x.user_id === m.user_id);
-    const n = m.user_id === user.id ? fireState().cur : e ? +e.streak || 0 : 1;
+    let n;
+    if (m.user_id === user.id) { if (Date.now() - myCurAt > 5000) { myCur = fireState().cur; myCurAt = Date.now(); } n = myCur; }
+    else n = e ? +e.streak || 0 : 1;
     return levelOf(Math.max(1, n));
   };
 
@@ -312,7 +333,7 @@
 
   function hall() {
     if (!box) return;
-    const cur = view(), on = cur === 'hall';
+    addHallBtn(); const cur = view(), on = cur === 'hall';
     box.style.display = on ? '' : 'none'; if (rl) rl.style.display = on ? 'none' : '';
     ['List', 'Lib', 'Hall'].forEach(k => { const b = document.getElementById('rv' + k); if (b) b.classList.toggle('on', cur === k.toLowerCase()); });
     const hb = document.getElementById('rvHall'); if (hb) hb.innerHTML = '<i class="fa-solid fa-building-columns"></i> ' + (fa() ? 'سالن' : 'Hall');
@@ -342,7 +363,7 @@
         const idle = [['z', 'z'], ['♪', '♫'], ['✦', '✧']][v];
         return `<div class="seat ${onS ? 'on' : 'off ' + vc} t${tr} ${lu ? 'lvup' : ''} ${ds.has(m.user_id) ? 'duel' : ''} ${me ? 'me' : ''}" style="--d:-${(k++ * 0.37).toFixed(2)}s">
           <div class="chip">${tr ? '<i class="bd"></i>' : ''}<div class="nm">${di ? (di.lead ? '🎖️' : '') + '⚔️ ' : ''}${esc(m.username)}${me ? (fa() ? ' (تو)' : ' (You)') : ''}</div><div class="tm" data-uid="${esc(m.user_id)}">${hms(s)}</div>${sub ? `<div class="sb">${esc(sub)}</div>` : ''}</div>
-          <div class="chw">${tr >= 2 ? '<i class="aura"></i><i class="orb"></i><i class="orb o2"></i>' : ''}<i class="chair"></i><img class="ch" src="${PXC[src] || src}" data-pix="${src}" alt="">${tr >= 3 ? '<i class="crw"></i>' : ''}${tr >= 1 ? '<i class="sk"></i><i class="sk s2"></i>' : ''}${tr >= 3 || lu ? '<i class="fw"></i>' : ''}${onS ? '' : `<span class="zz ${vc}"><b>${idle[0]}</b><b>${idle[1]}</b></span>`}</div>
+          <div class="chw">${tr >= 2 ? '<i class="aura"></i><i class="orb"></i><i class="orb o2"></i>' : ''}<i class="chair"></i><img class="ch" src="${PXC[src] || 'data:image/gif;base64,R0lGODlhAQABAAAAACw='}" data-pix="${src}" alt="">${tr >= 3 ? '<i class="crw"></i>' : ''}${tr >= 1 ? '<i class="sk"></i><i class="sk s2"></i>' : ''}${tr >= 3 || lu ? '<i class="fw"></i>' : ''}${onS ? '' : `<span class="zz ${vc}"><b>${idle[0]}</b><b>${idle[1]}</b></span>`}</div>
           <div class="dk"><i class="lp"></i><i class="bk"></i>${onS || v === 1 ? '<span class="cup"><b></b><b></b></span>' : ''}${tr >= 3 ? '<i class="tro"></i>' : ''}</div></div>`;
       };
       // duelists share one desk; everyone else is paired two per desk. Desks exist only for people who are here.
@@ -377,5 +398,6 @@
       if (m) { const t = hms(secs(m)); if (el.textContent !== t) el.textContent = t; }
     });
   }
+  Object.values(SIMG).forEach(s => pixLoad(s, () => { if (box && box._sig) { box._sig = ''; try { hall(); } catch (e) {} } }));
   hall();
 })();
