@@ -159,9 +159,10 @@
 .chair{position:absolute;left:50%;bottom:0;width:30px;height:24px;margin-left:-15px;background:#6b4423;border:2px solid #3b2412;box-shadow:0 2px 0 #2a170b}
 .chair::before{content:"";position:absolute;left:-2px;right:-2px;top:-8px;height:6px;background:#7d5230;border:2px solid #3b2412;border-bottom:0}
 .seat.empty .chair{opacity:.5}
-.ch{position:relative;z-index:1;width:40px;height:40px;image-rendering:pixelated;animation-delay:var(--d,0s);transform-origin:50% 100%;filter:drop-shadow(1px 0 0 #0a1020) drop-shadow(-1px 0 0 #0a1020) drop-shadow(0 1px 0 #0a1020) drop-shadow(0 -1px 0 #0a1020)}
+.ch{position:relative;z-index:1;width:40px;height:40px;image-rendering:pixelated;animation-delay:var(--d,0s);transform-origin:50% 100%}
 
 .ch.sp{width:54px;height:54px}
+#hallBox.hpause *,#hallBox.hpause *::before,#hallBox.hpause *::after{animation-play-state:paused!important}
 /* studying: bob */
 .seat.on .ch{animation:hbob 1.2s steps(1) infinite;animation-delay:var(--d,0s)}
 @keyframes hbob{0%{transform:translateY(0)}50%{transform:translateY(-2px)}}
@@ -298,7 +299,17 @@
         x.drawImage(im, (30 - w) / 2, (30 - h) / 2, w, h);
         const d = x.getImageData(0, 0, 30, 30);
         for (let i = 3; i < d.data.length; i += 4) d.data[i] = d.data[i] > 110 ? 255 : 0;
-        x.putImageData(d, 0, 0); PXC[src] = c.toDataURL();
+        x.putImageData(d, 0, 0);
+        // bake a 1px dark outline into the sprite (replaces four CSS drop-shadow filters per character: much lighter on phones)
+        const o = document.createElement('canvas'); o.width = o.height = 32;
+        const ox = o.getContext('2d'), od = ox.createImageData(32, 32), sd = d.data;
+        const A = (a, b) => (a < 0 || b < 0 || a >= 30 || b >= 30) ? 0 : sd[(b * 30 + a) * 4 + 3];
+        for (let yy = 0; yy < 32; yy++) for (let xx = 0; xx < 32; xx++) {
+          const sx = xx - 1, sy = yy - 1, i = (yy * 32 + xx) * 4;
+          if (A(sx, sy)) { const j = (sy * 30 + sx) * 4; od.data[i] = sd[j]; od.data[i + 1] = sd[j + 1]; od.data[i + 2] = sd[j + 2]; od.data[i + 3] = 255; }
+          else if (A(sx - 1, sy) || A(sx + 1, sy) || A(sx, sy - 1) || A(sx, sy + 1)) { od.data[i] = 10; od.data[i + 1] = 16; od.data[i + 2] = 32; od.data[i + 3] = 255; }
+        }
+        ox.putImageData(od, 0, 0); PXC[src] = o.toDataURL();
       } catch (e) { PXC[src] = src; }
       done();
     };
@@ -322,7 +333,7 @@
     const e = (typeof lbData !== 'undefined' && lbData || []).find(x => x.user_id === m.user_id);
     let n;
     if (m.user_id === user.id) { if (Date.now() - myCurAt > 5000) { myCur = fireState().cur; myCurAt = Date.now(); } n = myCur; }
-    else n = e ? +e.streak || 0 : 1;
+    else n = m.fakeStreak || (e ? +e.streak || 0 : 1);
     return levelOf(Math.max(1, n));
   };
 
@@ -335,15 +346,29 @@
   function hall() {
     if (!box) return;
     addHallBtn(); const cur = view(), on = cur === 'hall';
+    box.classList.toggle('hpause', document.hidden);
     box.style.display = on ? '' : 'none'; if (rl) rl.style.display = on ? 'none' : '';
     ['List', 'Lib', 'Hall'].forEach(k => { const b = document.getElementById('rv' + k); if (b) b.classList.toggle('on', cur === k.toLowerCase()); });
     const hb = document.getElementById('rvHall'); if (hb) hb.innerHTML = '<i class="fa-solid fa-building-columns"></i> ' + (fa() ? 'سالن' : 'Hall');
     if (!on || !user || document.getElementById('roomTab').classList.contains('hidden')) return;
 
-    const rows = roomRows.slice().sort((a, b) => (!!b.is_studying - !!a.is_studying) || String(a.user_id).localeCompare(String(b.user_id)));
+    // bots keep a fixed seat (they never jump when they rest); real people sort studying-first
+    const pri = m => (String(m.user_id).startsWith('bot-') || m.is_studying) ? 1 : 0;
+    const cmp = (a, b) => (pri(b) - pri(a)) || String(a.user_id).localeCompare(String(b.user_id));
+    // anti-flicker: someone missing from one fetch keeps their seat for 40 s
+    const nowT = Date.now(), seen = box._seen || (box._seen = {});
+    roomRows.forEach(m => { seen[m.user_id] = { m: m, t: nowT }; });
+    const keep = roomRows.slice();
+    Object.keys(seen).forEach(id => { if (nowT - seen[id].t > 40000) delete seen[id]; else if (!roomRows.some(x => x.user_id === id)) keep.push(seen[id].m); });
+    const all = keep.sort(cmp), MAXS = 30;
+    let rows = all, more = 0;
+    if (all.length > MAXS) {   // you and your duel partner always keep a seat; the rest fill up to 30
+      const ds0 = duelIds(), must = all.filter(m => m.user_id === user.id || ds0.has(m.user_id));
+      rows = must.concat(all.filter(m => !must.includes(m))).slice(0, MAXS).sort(cmp); more = all.length - rows.length;
+    }
     const ds = duelIds(), hr = new Date().getHours(), night = hr < 6 || hr >= 18;
     const tiers = {}; rows.forEach(m => { tiers[m.user_id] = tierOf(secs(m)); });
-    const sig = (fa() ? 'f' : 'e') + (night ? 'n' : 'd') + rows.map(m => { const di = duelInfo(m.user_id); return [m.user_id, m.is_studying ? 1 : 0, m.username, m.current_subject, (typeof skinFor === 'function' ? skinFor(m.user_id === user.id ? myName() : m.username, lvl(m)) : lvl(m)), ds.has(m.user_id) ? 1 : 0, di && di.lead ? 1 : 0, tiers[m.user_id]].join(','); }).join('|');
+    const sig = (fa() ? 'f' : 'e') + (night ? 'n' : 'd') + more + rows.map(m => { const di = duelInfo(m.user_id); return [m.user_id, m.is_studying ? 1 : 0, m.username, m.current_subject, (typeof skinFor === 'function' ? skinFor(m.user_id === user.id && typeof myName === 'function' ? myName() : m.username, lvl(m)) : lvl(m)), ds.has(m.user_id) ? 1 : 0, di && di.lead ? 1 : 0, tiers[m.user_id]].join(','); }).join('|');
     if (box._sig !== sig) {
       box._sig = sig;
 
@@ -359,7 +384,7 @@
       let k = 0;
       const seat = m => {
         if (!m) return '<div class="seat empty"><div class="chip">.</div><div class="chw"><i class="chair"></i></div><div class="dk"></div></div>';
-        const onS = !!m.is_studying, me = m.user_id === user.id, di = duelInfo(m.user_id), s = secs(m), sub = unpackSubject(m.current_subject).sub, src = (typeof skinFor === 'function' ? skinFor(m.user_id === user.id ? myName() : m.username, lvl(m)) : SIMG[lvl(m)]);
+        const onS = !!m.is_studying, me = m.user_id === user.id, di = duelInfo(m.user_id), s = secs(m), sub = unpackSubject(m.current_subject).sub, src = (typeof skinFor === 'function' ? skinFor(m.user_id === user.id && typeof myName === 'function' ? myName() : m.username, lvl(m)) : SIMG[lvl(m)]);
         const tr = tiers[m.user_id], v = hv(m.user_id), vc = ['nap', 'chill', 'str'][v], lu = up.has(m.user_id);
         const idle = [['z', 'z'], ['♪', '♫'], ['✦', '✧']][v];
         return `<div class="seat ${onS ? 'on' : 'off ' + vc} t${tr} ${lu ? 'lvup' : ''} ${ds.has(m.user_id) ? 'duel' : ''} ${me ? 'me' : ''}" style="--d:-${(k++ * 0.37).toFixed(2)}s">
@@ -378,12 +403,12 @@
       const rest = rows.filter(m => !used.has(m.user_id));
       for (let i = 0; i < rest.length; i += 2) T.push({ a: rest[i], b: rest[i + 1] });
       const tables = T.map(t => `<div class="tbl ${t.duel ? 'duel' : ''}">${t.duel ? `<div class="dl">⚔️ ${fa() ? 'دوئل' : 'DUEL'}</div>` : ''}<div class="seats">${seat(t.a)}${seat(t.b)}</div></div>`).join('');
-      const studying = rows.length; // everyone in the hall counts, including those on a break
+      const studying = all.length; // everyone in the hall counts, including those on a break
       box.innerHTML = `<div class="hall-wall"><div class="hall-shelf l"></div><div class="hall-shelf r"></div><i class="hall-frame" style="left:9%"></i><i class="hall-frame" style="right:9%"></i><i class="hall-crest"></i><i class="hall-ivy"></i><i class="hall-clock"></i><i class="hall-ban" style="left:35%"></i><i class="hall-ban" style="left:60%"></i><i class="hall-sc" style="left:31%"></i><i class="hall-sc" style="left:67%"></i></div>
         <div class="hall-floor"><i class="hall-pillar l"></i><i class="hall-pillar r"></i><i class="hall-vase" style="left:9%"></i><i class="hall-vase" style="right:9%"></i>
         <div class="hall-cap">📚 ${fa() ? 'سالن مطالعه' : 'Studying Hall'} · ${studying} ${fa() ? 'نفر در حال مطالعه' : 'studying'}</div>
         <div class="hall-dais"><i class="cd l"></i><i class="cd r"></i></div>
-        <div class="hall-grid"><i class="hall-rug"></i>${tables}</div>${rows.length ? '' : `<div class="hall-empty">${fa() ? 'الان کسی درس نمی‌خواند. کرنومتر را شروع کن!' : 'Nobody is studying right now. Start your timer!'}</div>`}
+        <div class="hall-grid"><i class="hall-rug"></i>${tables}</div>${more ? `<div class="hall-empty">+${more} ${fa() ? 'نفر دیگر' : 'more'}</div>` : ''}${rows.length ? '' : `<div class="hall-empty">${fa() ? 'الان کسی درس نمی‌خواند. کرنومتر را شروع کن!' : 'Nobody is studying right now. Start your timer!'}</div>`}
         <i class="hall-door"></i><i class="hall-lamp" style="left:calc(50% - 60px)"></i><i class="hall-lamp" style="left:calc(50% + 52px)"></i>
         <i class="hall-plant" style="left:14px"></i><i class="hall-plant" style="right:14px"></i><i class="hall-cat"></i></div>`;
       box.style.setProperty('--win', winSvg(night));
@@ -399,6 +424,7 @@
       if (m) { const t = hms(secs(m)); if (el.textContent !== t) el.textContent = t; }
     });
   }
+  document.addEventListener('visibilitychange', () => { if (box) box.classList.toggle('hpause', document.hidden); });
   Object.values(SIMG).concat(typeof SPIMG !== 'undefined' ? Object.values(SPIMG) : []).forEach(s => pixLoad(s, () => { if (box && box._sig) { box._sig = ''; try { hall(); } catch (e) {} } }));
   hall();
 })();
