@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
 <link rel="preconnect" href="https://kuescglkkpvsqqxnubww.supabase.co" crossorigin>
 <title>EDUVEX - Live Study Planner</title>
-<meta name="build" content="20261215-1">
+<meta name="build" content="20261216-1">
 <link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="manifest" href="manifest.json">
@@ -512,6 +512,8 @@ html[data-theme] .via-indigo-500{--tw-gradient-stops:var(--tw-gradient-from),var
   <div dir="rtl" class="text-2xl font-black leading-snug text-red-400">فقط آخر روز، وقتی کامل تموم شد، فینیش کن!!!</div>
   <h3 class="text-lg font-bold">Save &amp; Reset Timer?</h3>
   <p class="text-xs text-slate-300">Your time will be saved to your logs and the stopwatch will reset.</p>
+  <p class="text-[11px] text-slate-400 leading-relaxed">Want to change subject? Just pause and change the subject. You do not need to finish.</p>
+  <p dir="rtl" class="text-[11px] text-slate-400 leading-relaxed">اگه می‌خوای درس عوض کنی، پاز کن و درس رو عوض کن؛ نیازی به فینیش نیست.</p>
   <div class="flex gap-3"><button onclick="modal('confirm',0)" class="btn bg-slate-800">Cancel</button><button onclick="finishTimer()" class="btn bg-blue-600">Yes, Save</button></div>
 </div></div>
 <div id="timerOff" class="modal"><div class="card max-w-sm w-full text-center space-y-4"><div class="text-amber-400 text-4xl"><i class="fa-solid fa-triangle-exclamation"></i></div>
@@ -1416,7 +1418,7 @@ async function remFinish() {
   const n = remNow(remote), st = remote, tp = st.tops || {}, ts = st.tseg || {}; remote = null; remBar();
   for (const [subject, secs] of Object.entries(n.segs))
     if (secs >= 15) { const t = topicPack(tp, ts, subject, secs); await save('study_sessions', { subject, duration_minutes: Math.max(1, Math.round(secs / 60)), type: 'stopwatch', created_at: new Date().toISOString(), ...(t ? { topic: t } : {}) }); }
-  await remotePush(st.id); await leaveRoom(); await refresh(); await duelsMarkFinished();
+  await remotePush(st.id); await leaveRoom(); await refresh(); await duelsMarkFinished(true);
 }
 setInterval(remBar, 1000);
 function abandon() {
@@ -1559,7 +1561,7 @@ async function finishTimer(at, dedupe) {
   localStorage.removeItem('ev_timer');
   await leaveRoom();
   await refresh();
-  await duelsMarkFinished();
+  await duelsMarkFinished(!(at instanceof Date));
 }
 function restoreTimer() {
   const s = LS('ev_timer', null);
@@ -2668,7 +2670,7 @@ async function duelsPush() {
   }
 }
 
-async function duelsMarkFinished() {
+async function duelsMarkFinished(ask) {
   if (!user) return;
   const nowIso = new Date().toISOString();
   const tK = todayK();
@@ -2686,6 +2688,17 @@ async function duelsMarkFinished() {
     const liveSecs = Math.round(myStopSecs(d.duel_date));
     const secs = Math.max(+d[secCol] || 0, liveSecs);
     const otherFin = getFinMarker(d, otherSide);
+
+    // I am the LAST one: finishing would end the duel -> ask first (maybe it was a mistake)
+    if (ask && otherFin && !getFinMarker(d, side)) {
+      const other = isC ? d.opponent_name : d.challenger_name;
+      if (!confirm(`${other} has already finished. If you finish too, the duel ENDS.\n\nDo you want to end the duel?\n(OK = end the duel, Cancel = keep the duel open, your study time is still saved)\n\n${other} قبلاً فینیش کرده. اگه تو هم تموم کنی دوئل تموم میشه. می‌خوای دوئل تموم شه؟ (Cancel = دوئل باز بمونه، ساعتت ذخیره شده)`)) {
+        if (navigator.onLine) await sb.from('duels').update({ [secCol]: secs }).eq('id', d.id);
+        d[secCol] = secs;
+        continue;
+      }
+    }
+
     const finVal = getFinMarker(d, side) || nowIso;
 
     setLocalFin(d.id, side, finVal);
