@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
 <link rel="preconnect" href="https://kuescglkkpvsqqxnubww.supabase.co" crossorigin>
 <title>EDUVEX - Live Study Planner</title>
-<meta name="build" content="20261216-1">
+<meta name="build" content="20261219-2">
 <link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="manifest" href="manifest.json">
@@ -281,6 +281,11 @@ html[data-theme] .via-indigo-500{--tw-gradient-stops:var(--tw-gradient-from),var
     <div class="card text-center space-y-3">
       <h3 class="text-lg font-bold">Shared Live Study Room <span class="inline-flex h-3 w-3 relative align-middle ml-1"><span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span><span class="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span></span></h3>
       <p class="text-xs text-slate-400">You automatically join the room when starting your timer.</p>
+      <div id="liveOffNote" dir="rtl" class="text-sm leading-7 text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-right">
+        سلام 👋 یک سری مشکلات پیش اومده و پلن free ام داره برای ماه دسامبر زودتر از موعد تموم میشه و برای جلوگیری از اون، مجبور به خاموش کردن لایو تایمر شدم.<br>
+        توی استادی روم براتون چند تا ربات در نظر گرفتم که می‌تونید با اون‌ها مسابقه بدید و توی استادی روم هستن.<br>
+        تا آخر دسامبر مشکل رو حل می‌کنم. ممنون از صبوریتون 🙏
+      </div>
       <div class="flex flex-wrap items-center justify-center gap-4 text-xs">
         <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="anon" checked onchange="saveRoomPrefs()"> Anonymous Name</label>
         <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="anonSub" checked onchange="saveRoomPrefs()"> Hide Subject</label>
@@ -651,6 +656,24 @@ html[data-theme] .via-indigo-500{--tw-gradient-stops:var(--tw-gradient-from),var
 try { Object.keys(localStorage).filter(k => /^ev_lang/i.test(k)).forEach(k => localStorage.removeItem(k)); } catch (e) {}
 const sb = supabase.createClient("https://kuescglkkpvsqqxnubww.supabase.co", "sb_publishable_su-MHh5kE2EuainNOAGuJA_EP0p7Mrb");
 const BUILD = (document.querySelector('meta[name="build"]') || {}).content;
+// ===== SUPABASE SAVER SWITCH (Dec 2026) =====
+// LIVE_OFF = true  -> live timer sync, study-room live sync, duels and push reminders send/read NOTHING to/from Supabase.
+// The study room still works on this device with the bots. Set to false to turn everything back on (no code was deleted).
+const LIVE_OFF = true;
+// Light refresh (saves log requests): only study_sessions + daily_summary are re-downloaded on every refresh().
+// classes / exams / exam_grades / study_tests (and rest-day, class-skip, special-char syncs) are downloaded once per app open and once per new day,
+// or right away when this device writes to that table (DIRTY).
+const DIRTY = new Set();
+(function () {
+  const _from = sb.from.bind(sb);
+  sb.from = function (t) {
+    const q = _from(t);
+    ['insert', 'update', 'upsert', 'delete'].forEach(function (m) { const o = q[m].bind(q); q[m] = function () { DIRTY.add(t); return o.apply(null, arguments); }; });
+    return q;
+  };
+})();
+let othersDay = '';
+if (LIVE_OFF) document.head.insertAdjacentHTML('beforeend', '<style>#duelCard,#duelBar,#roomDuels{display:none!important}</style>');
 const VAPID_PUBLIC = 'BMrEAnSHAO645NCUWQheW_MQM9EmLPcNkRFuFxi3T02KjkAo_ZO56qbpvPDWWVCngfIDtjUz3UpnRwV78vJ9Tvg';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -881,7 +904,7 @@ function delQ(t, i) {
 }
 let refreshSeq = 0, dataLoaded = false, guardAt = 0;
 async function sessionGuard() {
-  if (!user || !navigator.onLine || Date.now() - guardAt < 60000) return true;
+  if (!user || !navigator.onLine || Date.now() - guardAt < 600000) return true;
   guardAt = Date.now();
   try {
     const { data, error } = await sb.auth.getUser();
@@ -923,10 +946,12 @@ async function refresh() {
     await sync(); pushFlush();
     try { await Promise.race([freshAuth(), new Promise(x => setTimeout(x, 6000))]); } catch (e) {}
     if (!await sessionGuard()) return;
-    await restSync();
-    await clxSync();
-    loadSpecial();
-    const got = await Promise.all(TABLES.map(t => rows(t)));
+    const full = othersDay !== dayKey(new Date());   // first refresh after the app opens, or after the day changes
+    const dirtyNow = new Set(DIRTY);
+    if (full) { await restSync(); await clxSync(); loadSpecial(); }
+    const got = await Promise.all(TABLES.map(t => rows(t, !(t === 'study_sessions' || full || dirtyNow.has(t)))));
+    dirtyNow.forEach(t => DIRTY.delete(t));
+    if (full) othersDay = dayKey(new Date());
     let days; const oldDays = LS('ev_days_' + user.id, []);
     try {
       const r = await sb.from('daily_summary').select('day,minutes').eq('user_id', user.id);
@@ -1365,6 +1390,7 @@ function persist() {
 let remAt = 0, remote = null, pullLast = 0;
 const DEV = localStorage.getItem('ev_dev') || (() => { const d = Math.random().toString(36).slice(2, 10); localStorage.setItem('ev_dev', d); return d; })();
 async function remoteWrite(st) {
+  if (LIVE_OFF) return;
   remAt = Date.now(); st.dev = DEV;
   try { const r = await sb.from('live_timer').upsert({ user_id: user.id, state: st, updated_at: new Date(remAt).toISOString() }, { onConflict: 'user_id' }); if (r.error) console.error('live_timer push', r.error); } catch (e) { console.error(e); }
 }
@@ -1374,6 +1400,7 @@ async function remotePush(fin) {
   await remoteWrite({ ...st });
 }
 async function remotePull() {
+  if (LIVE_OFF) { remote = null; return; }
   if (!user || !navigator.onLine) return;
   pullLast = Date.now();
   try {
@@ -1678,6 +1705,7 @@ const b64u = s => Uint8Array.from(atob((s + '='.repeat((4 - s.length % 4) % 4)).
 const pushSupported = () => 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
 const pushOn = () => localStorage.getItem('ev_push') === 'on' && pushSupported() && Notification.permission === 'granted';
 async function pushEnsure() {
+  if (LIVE_OFF) return;
   const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error('service worker not ready')), 6000))]);
   let sub = await reg.pushManager.getSubscription();
   if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(VAPID_PUBLIC) });
@@ -1696,6 +1724,7 @@ async function pushEnable() {
   } catch (e) { console.error('push', e); return false; }
 }
 async function pushClear() {
+  if (LIVE_OFF) return;
   localStorage.setItem('ev_push_clear', '1');
   try {
     if (!user || !navigator.onLine) return;
@@ -1704,6 +1733,7 @@ async function pushClear() {
   } catch (e) { console.error('push clear', e); }
 }
 async function pushSchedule() {
+  if (LIVE_OFF) return;
   try {
     if (!pushOn() || !user || !navigator.onLine) return;
     await pushEnsure();
@@ -1716,6 +1746,7 @@ async function pushSchedule() {
   } catch (e) { console.error('push schedule', e); }
 }
 async function pushRestSchedule() {
+  if (LIVE_OFF) return;
   try {
     if (!pushOn() || !user || !navigator.onLine) return;
     const { error } = await sb.from('push_jobs').insert({ user_id: user.id, minutes: -2, fire_at: new Date(Date.now() + 3600e3).toISOString() });
@@ -1723,6 +1754,7 @@ async function pushRestSchedule() {
   } catch (e) { console.error('push rest', e); }
 }
 async function pushOffDevice() {
+  if (LIVE_OFF) return;
   try {
     if (!pushSupported() || !user || !navigator.onLine) return;
     const reg = await navigator.serviceWorker.getRegistration();
@@ -1748,6 +1780,7 @@ async function pushInfo() {
   el.textContent = `Permission: ${Notification.permission} · This device registered: ${sub ? 'yes' : 'no'}`;
 }
 async function pushTest() {
+  if (LIVE_OFF) return alert('Reminders are temporarily turned off.');
   if (!pushSupported()) return alert('Background reminders are not available here. On iPhone/iPad, open EDUVEX from the Home Screen icon (iOS 16.4 or newer).');
   if (!user || !navigator.onLine) return alert('You need to be online to send a test.');
   if (Notification.permission !== 'granted' && !await pushEnable()) return alert('Please allow notifications for this site first.');
@@ -1761,6 +1794,7 @@ async function pushTest() {
 }
 async function notifAnswer(yes) {
   modal('notif', 0);
+  if (LIVE_OFF) { localStorage.setItem('ev_push', 'off'); pushUI(); if (yes) alert('Reminders are temporarily turned off.'); return; }
   if (!yes) { localStorage.setItem('ev_push', 'off'); pushOffDevice(); pushUI(); return; }
   const ok = await pushEnable();
   localStorage.setItem('ev_push', ok ? 'on' : 'off'); pushUI();
@@ -1768,6 +1802,7 @@ async function notifAnswer(yes) {
   else { if (pushErr) alert('Reminders are on, but this device could not be registered for background messages (' + pushErr + '). They will only appear while the app is open.'); if (running) pushSchedule(); }
 }
 function pushToggle() {
+  if (LIVE_OFF) { localStorage.setItem('ev_push', 'off'); pushUI(); return alert('Reminders are temporarily turned off.'); }
   if (localStorage.getItem('ev_push') === 'on') { localStorage.setItem('ev_push', 'off'); pushClear(); pushOffDevice(); pushUI(); }
   else notifAnswer(true);
 }
@@ -2588,6 +2623,7 @@ function duelsRender() {
 
 let duelCh = null, duelRtT = 0;
 function duelRtStart() {
+  if (LIVE_OFF) return;
   if (duelCh || !user) return;
   const kick = () => { clearTimeout(duelRtT); duelRtT = setTimeout(() => duelsLoad(true), 800); };
   duelCh = sb.channel('duels-' + user.id)
@@ -2596,6 +2632,7 @@ function duelRtStart() {
     .subscribe();
 }
 async function duelsLoad(force) {
+  if (LIVE_OFF) { DU = []; return; }
   if (!user || !navigator.onLine) return;
   if (duelBusy && !force) return;
   if (!await freshAuth()) return;
@@ -2638,6 +2675,7 @@ async function duelsLoad(force) {
 }
 
 async function duelsPush() {
+  if (LIVE_OFF) return;
   const t = todayK();
   for (const d of DU) {
     if (d._bot) { evBotTick(d, t); continue; }
@@ -2671,6 +2709,7 @@ async function duelsPush() {
 }
 
 async function duelsMarkFinished(ask) {
+  if (LIVE_OFF) return;
   if (!user) return;
   const nowIso = new Date().toISOString();
   const tK = todayK();
@@ -2729,6 +2768,7 @@ async function duelsMarkFinished(ask) {
 }
 
 async function duelUsers(force) {
+  if (LIVE_OFF) return;
   if (!user || !navigator.onLine) return;
   const e = $('duelWho'); if (!e) return;
   let list = null;
@@ -2752,6 +2792,7 @@ function duelFillDays() {
 }
 
 async function duelSend() {
+  if (LIVE_OFF) return alert('Duels are temporarily turned off.');
   if (!user) return;
   if (!navigator.onLine) return alert('You need to be online to send a duel.');
   const whoEl = $('duelWho'), dayEl = $('duelDay');
@@ -2772,6 +2813,7 @@ async function duelSend() {
 }
 
 async function duelAnswer(id, ok) {
+  if (LIVE_OFF) return;
   const d = DU.find(x => x.id === id); if (!d) return;
   if (!navigator.onLine) return alert('You need to be online.');
   if (ok && DU.some(x => x.status === 'accepted' && x.duel_date === d.duel_date && (x.challenger_id === d.challenger_id || x.opponent_id === d.challenger_id || x.challenger_id === d.opponent_id || x.opponent_id === d.opponent_id)))
@@ -2783,6 +2825,7 @@ async function duelAnswer(id, ok) {
 }
 
 async function duelDel(id) {
+  if (LIVE_OFF) return;
   const d = DU.find(x => x.id === id); if (!d) return;
   if (!confirm(d.status === 'accepted' ? 'Cancel this duel for both of you?' : 'Cancel this request?')) return;
   if (d._bot) { DU = DU.filter(x => x.id !== id); evBotSave(); duSig = ''; duelsRender(); return; }
@@ -2831,12 +2874,12 @@ async function manualJoin() {
 async function manualLeave() {
   roomLeft = true;
   inRoom = false;
-  if (user && navigator.onLine) await sb.from('room_members').delete().eq('user_id', user.id);
+  if (!LIVE_OFF && user && navigator.onLine) await sb.from('room_members').delete().eq('user_id', user.id);
   syncRoom();
 }
 async function leaveRoom() {
   inRoom = false;
-  if (user && navigator.onLine) await sb.from('room_members').delete().eq('user_id', user.id);
+  if (!LIVE_OFF && user && navigator.onLine) await sb.from('room_members').delete().eq('user_id', user.id);
   syncRoom();
 }
 // ---- Study companions (ev-bots-v10): client-side only, nothing is sent to the server ----
@@ -2941,6 +2984,12 @@ if (location.search.indexOf('botcheck') > -1) setTimeout(function () { try { ale
 let roomUpAt = 0, roomSelAt = 0;
 async function syncRoom(auto) {
   if (!user || !navigator.onLine) return;
+  if (LIVE_OFF) {   // local only: bots + my own row, nothing is sent to or read from Supabase
+    const mine = [];
+    if (inRoom && (running || base > 0)) mine.push({ user_id: user.id, username: $('anon').checked ? 'Anonymous Member' : user.email.split('@')[0], is_studying: running && pState === 'study', live_seconds: base, current_subject: packSubject(), last_active: new Date().toISOString() });
+    roomRows = evMix(mine); roomAt = Date.now(); renderRoom();
+    return;
+  }
   // Saves Supabase data: the full member list is downloaded only while someone is LOOKING at the room
   // (room tab / focus mode) or has a live duel; otherwise only a small heartbeat is sent every 20 s.
   const dIds = duelIds(), duelNow = dIds.has(user.id);
@@ -3126,7 +3175,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script src="eduvex-polish.js?v=4"></script>
-<script src="eduvex-library.js?v=9"></script>
+<script src="eduvex-library.js?v=10"></script>
 <script src="eduvex-hall.js?v=21"></script>
 
 
