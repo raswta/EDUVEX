@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
 <link rel="preconnect" href="https://kuescglkkpvsqqxnubww.supabase.co" crossorigin>
 <title>EDUVEX - Live Study Planner</title>
-<meta name="build" content="20261219-5">
+<meta name="build" content="20261219-6">
 <link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="manifest" href="manifest.json">
@@ -670,6 +670,10 @@ const BUILD = (document.querySelector('meta[name="build"]') || {}).content;
 // LIVE_OFF = true  -> live timer sync, study-room live sync, duels and push reminders send/read NOTHING to/from Supabase.
 // The study room still works on this device with the bots. Set to false to turn everything back on (no code was deleted).
 const LIVE_OFF = true;
+// LITE = true -> ultra-light data loading until the Supabase log quota is safe again: study_sessions are re-downloaded at most every 6 h
+// (a freshly saved session is added to the local cache instead of re-downloading), all other tables / rest-day / class-skip / special-char syncs at most every 24 h,
+// daily_summary every 48 h, leaderboard every 24 h, login check every 60 min. Set to false to go back to the normal behaviour.
+const LITE = true;
 // Light refresh (saves log requests): only study_sessions + daily_summary are re-downloaded on every refresh().
 // classes / exams / exam_grades / study_tests (and rest-day, class-skip, special-char syncs) are downloaded once per app open and once per new day,
 // or right away when this device writes to that table (DIRTY).
@@ -850,8 +854,15 @@ const setQ = q => localStorage.setItem('ev_queue', JSON.stringify(q));
 async function save(table, row, conflict) {
   row.user_id = user.id;
   if (navigator.onLine) {
-    const { error } = await (conflict ? sb.from(table).upsert(row, { onConflict: conflict }) : sb.from(table).insert(row));
-    if (!error) return true;
+    const lite = LITE && table === 'study_sessions' && !conflict;
+    const { data: sdata, error } = await (conflict ? sb.from(table).upsert(row, { onConflict: conflict }) : lite ? sb.from(table).insert(row).select() : sb.from(table).insert(row));
+    if (!error) {
+      if (lite) try {   // add the saved session to the local cache so no re-download is needed
+        const k = 'ev_c_' + user.id + '_' + table, c = LS(k, []);
+        if (sdata && sdata[0] && !c.some(x => x.id === sdata[0].id)) { c.push(sdata[0]); localStorage.setItem(k, JSON.stringify(c)); DIRTY.delete(table); }
+      } catch (e) {}
+      return true;
+    }
     console.error(table, error);
     alert('Server save failed: ' + error.message + '\nSaved on this device for now.');
   }
@@ -914,7 +925,7 @@ function delQ(t, i) {
 }
 let refreshSeq = 0, dataLoaded = false, guardAt = 0;
 async function sessionGuard() {
-  if (!user || !navigator.onLine || Date.now() - guardAt < 600000) return true;
+  if (!user || !navigator.onLine || Date.now() - guardAt < (LITE ? 3600000 : 600000)) return true;
   guardAt = Date.now();
   try {
     const { data, error } = await sb.auth.getUser();
@@ -956,15 +967,23 @@ async function refresh() {
     await sync(); pushFlush();
     try { await Promise.race([freshAuth(), new Promise(x => setTimeout(x, 6000))]); } catch (e) {}
     if (!await sessionGuard()) return;
-    const full = othersDay !== dayKey(new Date());   // first refresh after the app opens, or after the day changes
-    const dirtyNow = new Set(DIRTY);
-    if (full) { await restSync(); await clxSync(); loadSpecial(); }
-    const got = await Promise.all(TABLES.map(t => rows(t, !(t === 'study_sessions' || full || dirtyNow.has(t)))));
+    const dirtyNow = new Set(DIRTY), HR = 3600e3, NOW = Date.now();
+    const age = k => NOW - (+localStorage.getItem(k) || 0);
+    let full, need;
+    if (LITE) {
+      full = age('ev_fa_x_' + user.id) > 24 * HR;
+      need = t => dirtyNow.has(t) || age('ev_fa_' + user.id + '_' + t) > (t === 'study_sessions' ? 6 : 24) * HR || LS('ev_c_' + user.id + '_' + t, null) === null;
+    } else {
+      full = othersDay !== dayKey(new Date());   // first refresh after the app opens, or after the day changes
+      need = t => t === 'study_sessions' || full || dirtyNow.has(t);
+    }
+    if (full) { await restSync(); await clxSync(); loadSpecial(); if (LITE) localStorage.setItem('ev_fa_x_' + user.id, String(NOW)); }
+    const got = await Promise.all(TABLES.map(async t => { const f = need(t); const r = await rows(t, !f); if (LITE && f) localStorage.setItem('ev_fa_' + user.id + '_' + t, String(NOW)); return r; }));
     dirtyNow.forEach(t => DIRTY.delete(t));
-    if (full) othersDay = dayKey(new Date());
+    if (!LITE && full) othersDay = dayKey(new Date());
     let days; const oldDays = LS('ev_days_' + user.id, []);
     const dsKey = 'ev_days_at_' + user.id, dsAge = Date.now() - (+localStorage.getItem(dsKey) || 0);
-    if (oldDays.length && dsAge < 12 * 3600e3) days = oldDays;   // daily_summary is downloaded at most once every 12 hours
+    if (oldDays.length && dsAge < (LITE ? 48 : 12) * 3600e3) days = oldDays;   // daily_summary is downloaded at most once every 12 hours
     else try {
       const r = await sb.from('daily_summary').select('day,minutes').eq('user_id', user.id);
       if (!r.error && ((r.data || []).length || !oldDays.length)) { days = r.data || []; localStorage.setItem('ev_days_' + user.id, JSON.stringify(days)); localStorage.setItem(dsKey, String(Date.now())); } else days = oldDays;
@@ -2238,7 +2257,7 @@ async function pushStreak(n) {
 let lbData = null, lbAt = 0;
 async function loadLB(force) {
   if (!user || !navigator.onLine) return;
-  const LB_TTL = 12 * 3600e3;   // leaderboard is downloaded at most once every 12 hours (manual Refresh: at most every 10 minutes)
+  const LB_TTL = (LITE ? 24 : 12) * 3600e3;   // leaderboard is downloaded at most once every 12 hours (manual Refresh: at most every 10 minutes)
   if (!lbData) { const c = LS('ev_lb_cache', null); if (c && c.data && Date.now() - c.at < LB_TTL) { lbData = c.data; lbAt = c.at; } }
   if (lbData && (force ? Date.now() - lbAt < 600e3 : Date.now() - lbAt < LB_TTL)) { renderLB(); return; }
   if (!await freshAuth()) return;
