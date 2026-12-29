@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
 <link rel="preconnect" href="https://kuescglkkpvsqqxnubww.supabase.co" crossorigin>
 <title>EDUVEX - Live Study Planner</title>
-<meta name="build" content="20261228-1">
+<meta name="build" content="20261229-1">
 <link rel="icon" type="image/png" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="manifest" href="manifest.json">
@@ -1153,10 +1153,12 @@ async function refresh() {
     const needDay = toYMD(addDays(winStart(), 0)), newest = oldDays.reduce((a, r) => r.day > a ? r.day : a, ''), gapAt = +localStorage.getItem('ev_days_gap_' + user.id) || 0;
     const sumGap = oldDays.length > 0 && newest < needDay && Date.now() - gapAt > 24 * 3600e3;
     if (sumGap) localStorage.setItem('ev_days_gap_' + user.id, String(Date.now()));
-    if (!sumGap && oldDays.length && dsAge < (LITE ? 168 : 12) * 3600e3) days = oldDays;   // daily_summary is downloaded at most once every 12 hours
+    const dv = localStorage.getItem('ev_days_v') !== '2';   // one-time: the server summary was rebuilt on 29 Dec, so every device downloads it once more
+    if (!sumGap && !dv && oldDays.length && dsAge < (LITE ? 168 : 12) * 3600e3) days = oldDays;   // daily_summary is downloaded at most once every 12 hours
     else try {
       const r = await sb.from('daily_summary').select('day,minutes').eq('user_id', user.id);
       if (!r.error && ((r.data || []).length || !oldDays.length)) { days = r.data || []; localStorage.setItem('ev_days_' + user.id, JSON.stringify(days)); localStorage.setItem(dsKey, String(Date.now())); } else days = oldDays;
+      if (!r.error) localStorage.setItem('ev_days_v', '2');
     } catch (e) { days = oldDays; }
     if (my !== refreshSeq) return;
     applyData(got, days); dataLoaded = true;
