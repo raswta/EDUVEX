@@ -29,5 +29,9 @@
       "en": "Welcome! This is the news bell. New announcements will appear here.",
       "fa": "سلام! این زنگوله اخبار است. اعلان‌های جدید اینجا نمایش داده می‌شود."
     }
-  ]
+  ],
+  "freeze": {
+    "from": "2027-01-01",
+    "to": null
+  }
 }

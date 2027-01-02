@@ -752,6 +752,9 @@ const PUSH_OK = () => false;   // server reminders (push + timers on Supabase) a
 // compatibility: older helper scripts (eduvex-*.js) may still read LIVE_OFF; it is true only while every optional feature is off
 try { Object.defineProperty(window, 'LIVE_OFF', { get: () => !(ROOM_ON() || DUEL_ON() || LIVE_ON() || PUSH_OK()), configurable: true }); } catch (e) {}
 let flagSig = '';
+// Streak freeze: flags.json  "freeze": {"from": "YYYY-MM-DD", "to": null}  -> days in that range never break a streak (studying still counts). Remove it (or set "to") to unfreeze.
+let FREEZE = null;
+const frozenDay = k => !!FREEZE && k >= FREEZE.from && (!FREEZE.to || k <= FREEZE.to);
 async function loadFlags() {
   let rem = null;
   try {
@@ -763,6 +766,8 @@ async function loadFlags() {
   const kill = !!(rem && rem.kill);
   Object.keys(FLAGS).forEach(k => { FLAGS[k] = !kill && ((rem && rem[k] === true) || loc[k] === true); });
   if (rem && +rem.fuse > 0) FUSE_MAX = +rem.fuse;
+  { const f = (rem && rem.freeze && rem.freeze.from) ? { from: String(rem.freeze.from), to: rem.freeze.to ? String(rem.freeze.to) : null } : null;
+    if (JSON.stringify(f) !== JSON.stringify(FREEZE)) { FREEZE = f; try { renderStreak(); } catch (e) {} try { if (typeof draw === 'function') draw(); } catch (e) {} } }
   try { noticeApply(rem); } catch (e) {}
   flagsApply();
 }
@@ -1443,7 +1448,7 @@ function fireState() {
     const k = toYMD(d), st = m[k] || 0, mins = st > 0 ? st + classMins(d) : 0;
     const need = cur >= 7 ? 300 : cur >= 2 ? 180 : 0;
     if (mins > need) { cur++; best = Math.max(best, cur); }
-    else if (k !== todayKey && d.getDay() !== restFor(d)) cur = 0;
+    else if (k !== todayKey && d.getDay() !== restFor(d) && !frozenDay(k)) cur = 0;
   }
   const days = { [todayKey]: (m[todayKey] || 0) > 0 || running || base > 0 };
   const t0 = dayStart();

@@ -4,9 +4,19 @@ const CDN = 'eduvex-cdn';       // libraries from other sites (tailwind, supabas
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
-  event.waitUntil(caches.open(CACHE).then(c => Promise.all(
-    ['angry', 'calm', 'spark', 'black', 'red'].map(n => c.add('streak/' + n + '.png').catch(() => {}))
-  )));
+  event.waitUntil(caches.open(CACHE).then(async c => {
+    await Promise.all(['angry', 'calm', 'spark', 'black', 'red'].map(n => c.add('streak/' + n + '.png').catch(() => {})));
+    // Save the page and every script it uses right away, so the app still opens offline even if the person closes it before it finished loading
+    try {
+      const res = await fetch('./', { cache: 'no-cache' });
+      if (res && res.ok) {
+        const html = await res.clone().text();
+        await c.put(new Request('./'), res);
+        const files = [...html.matchAll(/<script[^>]+src="(eduvex-[^"]+)"/g)].map(m => m[1]);
+        await Promise.all(files.map(f => fetch(f, { cache: 'no-cache' }).then(r => { if (r.ok) return c.put(new Request(f), r); }).catch(() => {})));
+      }
+    } catch (e) {}
+  }));
 });
 
 self.addEventListener('activate', (event) => {
@@ -52,8 +62,9 @@ self.addEventListener('fetch', (event) => {
     return res;
   });
   event.waitUntil(net.catch(() => {}));
-  event.respondWith(caches.match(r).then(hit => {
-    if (!hit) return net.catch(() => caches.match(r));
+  // If the exact saved copy is missing (for example after a half-finished update), any saved version of the same file is better than a broken page
+  event.respondWith(caches.match(r).then(h => h || caches.match(r, { ignoreSearch: true })).then(hit => {
+    if (!hit) return net.catch(() => caches.match(r, { ignoreSearch: true }));
     return Promise.race([net.catch(() => hit), new Promise(ok => setTimeout(() => ok(hit), 2500))]);
   }));
 });
